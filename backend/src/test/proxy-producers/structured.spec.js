@@ -36,8 +36,6 @@ function captureErrors(fn) {
     }
 }
 
-const EGERN_OPT_IN = { 'include-unsupported-proxy': true };
-
 describe('Proxy structured producers', function () {
     it('parses and emits proprietary HeySocks XHTTP without hijacking VLESS XHTTP', function () {
         const [proxy] = ProxyUtils.parse(
@@ -2642,6 +2640,7 @@ describe('Proxy structured producers', function () {
             uuid: UUID,
             password: 'secret',
             tfo: true,
+            alpn: [],
         };
 
         const internal = produceInternal('Stash', proxy)[0];
@@ -2690,7 +2689,7 @@ describe('Proxy structured producers', function () {
             name: 'Stash Reality Custom Flow',
             network: 'tcp',
             flow: 'xtls-rprx-unknown',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2701,7 +2700,7 @@ describe('Proxy structured producers', function () {
             name: 'Stash Reality Custom Flow',
             network: 'tcp',
             flow: 'xtls-rprx-unknown',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2732,7 +2731,7 @@ describe('Proxy structured producers', function () {
         expectSubset(internal[0], {
             type: 'vless',
             name: 'Implicit TCP Reality',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2756,7 +2755,7 @@ describe('Proxy structured producers', function () {
             type: 'vless',
             name: 'No Flow',
             network: 'tcp',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2766,7 +2765,7 @@ describe('Proxy structured producers', function () {
             type: 'vless',
             name: 'No Flow',
             network: 'tcp',
-            servername: 'sni.example.com',
+            sni: 'sni.example.com',
             'reality-opts': {
                 'public-key': 'pubkey',
                 'short-id': '08',
@@ -2774,7 +2773,40 @@ describe('Proxy structured producers', function () {
         });
     });
 
-    it('keeps Stash VLESS TCP REALITY and Encryption nodes while filtering non-tcp REALITY', function () {
+    it('keeps Stash VLESS TCP and XHTTP Reality nodes and VLESS Encryption', function () {
+        const xhttpOpts = {
+            host: 'cdn.example.com',
+            path: '/xhttp',
+            mode: 'auto',
+            'reuse-settings': {
+                'max-concurrency': '16-32',
+                'h-max-request-times': '600-900',
+                'h-max-reusable-secs': '1800-3000',
+            },
+        };
+        const xhttpJson = JSON.stringify({
+            type: 'vless',
+            name: 'XHTTP JSON',
+            server: 'vless-xhttp.example.com',
+            port: 443,
+            uuid: UUID,
+            tls: true,
+            servername: 'sni.example.com',
+            encryption: 'none',
+            network: 'xhttp',
+            'xhttp-opts': xhttpOpts,
+            'reality-opts': {
+                'public-key': 'pubkey',
+                'short-id': '08',
+            },
+        });
+        const extra = encodeURIComponent(
+            JSON.stringify({ mode: 'auto', xPaddingBytes: '100-1000' }),
+        );
+        const xhttpUri =
+            `vless://${UUID}@vless-xhttp.example.com:443?type=xhttp&encryption=none&path=%2Ftestxhttp&host=&mode=auto` +
+            `&x_padding_bytes=100-1000&extra=${extra}&security=reality&support-x25519mlkem768=true` +
+            '&pbk=pubkey&fp=chrome&sni=sni.example.com&sid=11&spx=%2Ftest#XHTTP%20URI';
         const proxies = [
             {
                 type: 'vless',
@@ -2822,22 +2854,7 @@ describe('Proxy structured producers', function () {
                     'short-id': '08',
                 },
             },
-            {
-                type: 'vless',
-                name: 'XHTTP',
-                server: 'vless-xhttp.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                network: 'xhttp',
-                'xhttp-opts': {
-                    path: '/xhttp',
-                },
-                'reality-opts': {
-                    'public-key': 'pubkey',
-                    'short-id': '08',
-                },
-            },
+            ...ProxyUtils.parse(`${xhttpJson}\n${xhttpUri}`),
             {
                 type: 'vless',
                 name: 'Encrypted VLESS',
@@ -2857,18 +2874,40 @@ describe('Proxy structured producers', function () {
         const internal = produceInternal('Stash', proxies);
         const external = loadProducedYaml('Stash', proxies);
 
-        expect(internal).to.have.length(3);
-        expect(external.proxies).to.have.length(3);
-        expect(internal.map((proxy) => proxy.name)).to.deep.equal([
+        const names = [
             'Supported Reality',
             'Custom Flow',
+            'Reality WS',
+            'XHTTP JSON',
+            'XHTTP URI',
             'Encrypted VLESS',
-        ]);
-        expect(external.proxies.map((proxy) => proxy.name)).to.deep.equal([
-            'Supported Reality',
-            'Custom Flow',
-            'Encrypted VLESS',
-        ]);
+        ];
+        for (const output of [internal, external.proxies]) {
+            expect(output.map((proxy) => proxy.name)).to.deep.equal(names);
+            expectSubset(output[3], {
+                network: 'xhttp',
+                tls: true,
+                sni: 'sni.example.com',
+                'xhttp-opts': xhttpOpts,
+                'reality-opts': { 'public-key': 'pubkey', 'short-id': '08' },
+            });
+            expectSubset(output[4], {
+                network: 'xhttp',
+                tls: true,
+                sni: 'sni.example.com',
+                'client-fingerprint': 'chrome',
+                'xhttp-opts': {
+                    path: '/testxhttp',
+                    mode: 'auto',
+                    'x-padding-bytes': '100-1000',
+                },
+                'reality-opts': {
+                    'public-key': 'pubkey',
+                    'short-id': '11',
+                    'support-x25519mlkem768': true,
+                },
+            });
+        }
         expectSubset(internal[0], {
             type: 'vless',
             name: 'Supported Reality',
@@ -2878,7 +2917,7 @@ describe('Proxy structured producers', function () {
             name: 'Custom Flow',
             flow: 'xtls-rprx-unknown',
         });
-        expectSubset(internal[2], {
+        expectSubset(internal[5], {
             type: 'vless',
             name: 'Encrypted VLESS',
             encryption: 'aes-128-gcm',
@@ -2892,7 +2931,7 @@ describe('Proxy structured producers', function () {
             name: 'Custom Flow',
             flow: 'xtls-rprx-unknown',
         });
-        expectSubset(external.proxies[2], {
+        expectSubset(external.proxies[5], {
             type: 'vless',
             name: 'Encrypted VLESS',
             encryption: 'aes-128-gcm',
@@ -3538,9 +3577,9 @@ describe('Proxy structured producers', function () {
         }));
 
         const { result: internal, warnings } = captureWarns(() =>
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
+            produceInternal('Egern', proxies),
         );
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const external = loadProducedYaml('Egern', proxies);
 
         expect(warnings.join('\n')).to.include('up fast');
         for (const output of [internal, external.proxies]) {
@@ -3560,7 +3599,7 @@ describe('Proxy structured producers', function () {
         }
     });
 
-    it('emits Egern Snell versions 1 through 5', function () {
+    it('emits Egern Snell versions 1 through 5 with HTTP obfs', function () {
         const proxies = [1, 2, 3, 4, 5, 6, '4x'].map((version) => ({
             type: 'snell',
             name: `Egern Snell ${version}`,
@@ -3896,12 +3935,14 @@ describe('Proxy structured producers', function () {
                 'udp-port': 8443,
             }),
             snell('Egern Snell 6 Default', { version: 6 }),
+            snell('Egern Snell 7', { version: 7 }),
             snell('Egern Snell 6 Obfs', { version: 6, ...obfs('http') }),
             snell('Egern Snell 6 Bad Mode', { version: 6, mode: 'fast' }),
             snell('Egern Snell 4 TLS', { version: 4, ...obfs('tls') }),
             snell('Egern Snell 3 TLS', { version: 3, ...obfs('tls') }),
             snell('Egern Snell 4 HTTP', {
                 version: 4,
+                'udp-port': 8443,
                 ...obfs('http', '/obfs'),
             }),
             snell('Egern Snell 1 AES', {
@@ -3916,8 +3957,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, name) =>
             items.find((item) => item.snell?.name === name)?.snell;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output.map((item) => item.snell.name)).to.deep.equal([
@@ -3947,6 +3988,7 @@ describe('Proxy structured producers', function () {
                 obfs: 'http',
                 obfs_host: 'obfs.example.com',
                 obfs_uri: '/obfs',
+                udp_port: 8443,
             });
             const v1 = getProxy(output, 'Egern Snell 1 AES');
             expect(v1).to.have.property('aes', true);
@@ -4033,8 +4075,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, type, name) =>
             items.find((item) => item[type]?.name === name)?.[type];
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(4);
@@ -4179,8 +4221,8 @@ describe('Proxy structured producers', function () {
             items.find((item) => item[type]?.name === name)?.[type]?.transport
                 ?.xhttp;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             // 写明 HTTP/1.1 的 stream-up 与未知 mode 丢弃
@@ -4334,8 +4376,8 @@ describe('Proxy structured producers', function () {
             items.find((item) => item.vless?.name === name)?.vless?.transport
                 ?.xhttp;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output.map((item) => item.vless.name)).to.deep.equal([
@@ -4438,8 +4480,8 @@ describe('Proxy structured producers', function () {
         const getProxy = (items, name) =>
             items.find((item) => item.vless?.name === name)?.vless;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(3);
@@ -4458,138 +4500,6 @@ describe('Proxy structured producers', function () {
                 transport: { tls: { sni: 'sni.example.com' } },
             });
             expect(vision).to.not.have.property('encryption');
-        }
-    });
-
-    it('emits Egern 2.22.0 additions only with include-unsupported-proxy', function () {
-        const key = 'ptjHQxBQxTJ9MWr2cd5qWIflBSACHOevTauCQwa_71U';
-        const proxies = [
-            {
-                type: 'vless',
-                name: 'XHTTP',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                network: 'xhttp',
-                'xhttp-opts': { path: '/xhttp' },
-            },
-            {
-                type: 'vmess',
-                name: 'HTTPUpgrade',
-                server: 'vmess.example.com',
-                port: 80,
-                uuid: UUID,
-                cipher: 'auto',
-                network: 'ws',
-                'ws-opts': { path: '/hu', 'v2ray-http-upgrade': true },
-            },
-            {
-                type: 'trojan',
-                name: 'Trojan HTTPUpgrade',
-                server: 'trojan.example.com',
-                port: 443,
-                password: 'secret',
-                network: 'ws',
-                'ws-opts': { path: '/hu', 'v2ray-http-upgrade': true },
-            },
-            {
-                type: 'vless',
-                name: 'Encryption',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                encryption: `mlkem768x25519plus.native.0rtt.${key}`,
-            },
-            {
-                type: 'vless',
-                name: 'Vision udp443',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                flow: 'xtls-rprx-vision-udp443',
-            },
-            {
-                type: 'snell',
-                name: 'Snell v6',
-                server: 'snell.example.com',
-                port: 44046,
-                psk: 'secret-psk-123',
-                version: 6,
-            },
-            {
-                type: 'snell',
-                name: 'Snell v4',
-                server: 'snell.example.com',
-                port: 44046,
-                psk: 'secret',
-                version: 4,
-                udp: true,
-                'udp-port': 8443,
-                'obfs-opts': {
-                    mode: 'http',
-                    host: 'obfs.example.com',
-                    path: '/obfs',
-                },
-            },
-            {
-                type: 'hysteria2',
-                name: 'Hysteria2',
-                server: 'hy2.example.com',
-                port: 443,
-                password: 'secret',
-                up: '30 Mbps',
-                down: '100 Mbps',
-            },
-            {
-                type: 'vless',
-                name: 'WS',
-                server: 'vless.example.com',
-                port: 443,
-                uuid: UUID,
-                tls: true,
-                network: 'ws',
-                'ws-opts': { path: '/ws' },
-            },
-        ];
-        const nodes = (output) => output.map((item) => Object.values(item)[0]);
-        const getProxy = (output, name) =>
-            nodes(output).find((proxy) => proxy.name === name);
-        const produce = (opts) => [
-            produceInternal('Egern', proxies, opts),
-            loadProducedYaml('Egern', proxies, opts).proxies,
-        ];
-
-        for (const output of produce({})) {
-            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal([
-                'Snell v4',
-                'Hysteria2',
-                'WS',
-            ]);
-            const snell = getProxy(output, 'Snell v4');
-            expect(snell).to.not.have.property('obfs_uri');
-            expect(snell).to.not.have.property('udp_port');
-            const hysteria2 = getProxy(output, 'Hysteria2');
-            expect(hysteria2).to.have.property('bandwidth', 30);
-            expect(hysteria2).to.not.have.property('bandwidth_up');
-            expect(hysteria2).to.not.have.property('bandwidth_down');
-        }
-
-        for (const output of produce(EGERN_OPT_IN)) {
-            expect(nodes(output).map((proxy) => proxy.name)).to.deep.equal(
-                proxies.map((proxy) => proxy.name),
-            );
-            expectSubset(getProxy(output, 'Snell v4'), {
-                obfs_uri: '/obfs',
-                udp_port: 8443,
-            });
-            const hysteria2 = getProxy(output, 'Hysteria2');
-            expectSubset(hysteria2, {
-                bandwidth_up: 30,
-                bandwidth_down: 100,
-            });
-            expect(hysteria2).to.not.have.property('bandwidth');
         }
     });
 
@@ -4658,8 +4568,8 @@ ${node(
         const download = (output, name) =>
             getProxy(output, name).transport.xhttp.extra.download_settings;
 
-        const internal = produceInternal('Egern', proxies, EGERN_OPT_IN);
-        const external = loadProducedYaml('Egern', proxies, EGERN_OPT_IN);
+        const internal = produceInternal('Egern', proxies);
+        const external = loadProducedYaml('Egern', proxies);
 
         for (const output of [internal, external.proxies]) {
             expect(output).to.have.length(5);
@@ -4716,8 +4626,8 @@ ${node(
         port: 8443
 `);
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             // 与 Egern 自己导入 Clash 时相同：下行没写的 TLS、SNI、path 沿用节点本身的
             expect(
@@ -4778,8 +4688,8 @@ ${node(
 
         // 当成普通 TLS 输出会被 REALITY 服务端转给伪装站点，与 Egern 自己导入时一样丢弃
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             expect(
                 output.map((item) => Object.values(item)[0].name),
@@ -4792,8 +4702,8 @@ ${node(
             'Snell v6 = snell, snell.example.com, 44046, psk=secret-psk-12345, version=6, mode=unshaped, udp-port=8443, udp-relay=true',
         );
         for (const output of [
-            produceInternal('Egern', snell, EGERN_OPT_IN),
-            loadProducedYaml('Egern', snell, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', snell),
+            loadProducedYaml('Egern', snell).proxies,
         ]) {
             expectSubset(output[0], {
                 snell: {
@@ -4821,8 +4731,8 @@ ${node(
         // Xray 的 scMinPostsIntervalMs 可以从 0 或负数起（-1 即不限速）。Sub-Store 的解析器把
         // 这样的值留在 _extra_unsupported 里，与 Egern 自己导入时一样照用
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             const xhttp = Object.fromEntries(
                 output.map(({ vless }) => [vless.name, vless.transport.xhttp]),
@@ -4887,8 +4797,8 @@ ${node(
             )[0].transport.xhttp;
 
         for (const output of [
-            produceInternal('Egern', proxies, EGERN_OPT_IN),
-            loadProducedYaml('Egern', proxies, EGERN_OPT_IN).proxies,
+            produceInternal('Egern', proxies),
+            loadProducedYaml('Egern', proxies).proxies,
         ]) {
             // mihomo 与 Egern 自己导入 Clash 时，明文只有 alpn 恰为 http/1.1 才走 HTTP/1.1，
             // 其余走 h2c，下行也是
@@ -5954,6 +5864,106 @@ ${node(
         expect(
             byTag('Sing-box WG Peer Allowed IPs').peers[0].allowed_ips,
         ).to.deep.equal(['172.16.0.0/16']);
+    });
+
+    it('exports Mihomo WARP MASQUE to sing-box endpoints only when opted in', function () {
+        const [h3, entry] = ProxyUtils.parse(`proxies:
+  - name: WARP H3
+    type: masque
+    server: 192.0.2.1
+    port: "443"
+    ip: 172.16.0.2
+    ipv6: fd00::2/64
+    private-key: test-private-key
+    public-key: test-public-key
+    skip-cert-verify: "false"
+    sni: warp.example.com
+    name-cert-verify: ignored.example.com
+    uri: https://edge.example.com:443/a%2Fb?k=1&k=2
+    mtu: "1280"
+    congestion-controller: bbr_meta_v2
+    ip-stack:
+      mode: mips
+      congestion-controller: cubic
+    dialer-proxy: Entry
+    tfo: true
+  - name: Entry
+    type: socks5
+    server: entry.example.com
+    port: 1080`);
+        const h2 = {
+            ...h3,
+            name: 'WARP H2',
+            network: 'h2',
+            ip: '172.16.0.3/24',
+            ipv6: undefined,
+            uri: 'https://[2001:db8::1]:8443/ignored?a=b',
+            'skip-cert-verify': true,
+        };
+        const proxies = [
+            h3,
+            h2,
+            { ...h3, name: 'WARP L4', network: 'h3-l4proxy' },
+            { ...h3, name: 'WARP Missing Pin', 'public-key': undefined },
+            { ...h3, name: 'Surge MASQUE', type: 'masque-surge' },
+            entry,
+        ];
+
+        for (const opts of [{}, { 'include-unsupported-proxy': false }]) {
+            const output = loadProducedJson('sing-box', proxies, opts);
+            expect(output.endpoints).to.be.empty;
+            expect(output.outbounds.map(({ tag }) => tag)).to.deep.equal([
+                'Entry',
+            ]);
+        }
+
+        const opts = { 'include-unsupported-proxy': true };
+        const { outbounds, endpoints } = loadProducedJson(
+            'sing-box',
+            proxies,
+            opts,
+        );
+        expect(outbounds.map(({ tag }) => tag)).to.deep.equal(['Entry']);
+        expect(endpoints).to.have.length(2);
+        expect(endpoints[0]).to.deep.equal({
+            type: 'masque-client',
+            tag: 'WARP H3',
+            server: '192.0.2.1',
+            server_port: 443,
+            address: ['172.16.0.2/32', 'fd00::2/64'],
+            mtu: 1280,
+            warp: {
+                enabled: true,
+                private_key: 'test-private-key',
+                peer_public_key: 'test-public-key',
+            },
+            tls: {
+                enabled: true,
+                server_name: 'warp.example.com',
+                insecure: false,
+            },
+            headers: { Host: 'edge.example.com:443' },
+            path: '/a%2Fb?k=1&k=2',
+            h3_congestion_control: 'bbr',
+            tcp_congestion_control: 'cubic',
+            detour: 'Entry',
+            tcp_fast_open: true,
+        });
+        expectSubset(endpoints[1], {
+            ...endpoints[0],
+            tag: 'WARP H2',
+            version: 2,
+            address: ['172.16.0.3/24'],
+            warp: { enabled: true, private_key: 'test-private-key' },
+            tls: {
+                enabled: true,
+                server_name: 'warp.example.com',
+                insecure: true,
+            },
+            headers: { Host: '[2001:db8::1]:8443' },
+            path: undefined,
+            h3_congestion_control: undefined,
+        });
     });
 
     it('emits Tailscale endpoint fields for sing-box exports', function () {
