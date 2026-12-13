@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Immutable release version, e.g. 2.44.44-custom.1"
+        description: "Immutable release version, e.g. 2.44.51-custom.1"
         required: true
         type: string
       source_ref:
         description: "Custom source branch or commit to release"
         required: true
-        default: "custom-release/sub-store-2.44.44-custom.1"
+        default: "custom-release/sub-store-2.44.51-custom.1"
         type: string
       mihomo_ua_version:
         description: "Pinned Mihomo fallback User-Agent version"
@@ -385,6 +385,10 @@ jobs:
             release/cron-sync-artifacts.min.js
 
           cp \
+            backend/dist/flow-info.min.js \
+            release/flow-info.min.js
+
+          cp \
             backend/dist/proxy-utils.esm.mjs \
             release/proxy-utils.esm.mjs
 
@@ -405,6 +409,7 @@ jobs:
               'sub-store-1.min.js',
               'sub-store-parser.loon.min.js',
               'cron-sync-artifacts.min.js',
+              'flow-info.min.js',
               'proxy-utils.esm.mjs',
               'sub-store.bundle.js',
           ];
@@ -433,6 +438,7 @@ jobs:
               sub-store-1.min.js \
               sub-store-parser.loon.min.js \
               cron-sync-artifacts.min.js \
+              flow-info.min.js \
               proxy-utils.esm.mjs \
               sub-store.bundle.js \
               release-manifest.json \
@@ -449,6 +455,7 @@ jobs:
             release/sub-store-1.min.js
             release/sub-store-parser.loon.min.js
             release/cron-sync-artifacts.min.js
+            release/flow-info.min.js
             release/proxy-utils.esm.mjs
             release/sub-store.bundle.js
             release/release-manifest.json
@@ -528,6 +535,7 @@ jobs:
             release/sub-store-1.min.js \
             release/sub-store-parser.loon.min.js \
             release/cron-sync-artifacts.min.js \
+            release/flow-info.min.js \
             release/proxy-utils.esm.mjs \
             release/sub-store.bundle.js \
             release/release-manifest.json \
