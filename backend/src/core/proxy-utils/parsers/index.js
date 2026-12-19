@@ -9,7 +9,7 @@ import {
     isPlainObject,
 } from '@/utils';
 import getSurgeParser from './peggy/surge';
-import getLoonParser from './peggy/loon';
+import getLoonParser, { setLoonInterfaceOption } from './peggy/loon';
 import getQXParser from './peggy/qx';
 import getTrojanURIParser from './peggy/trojan-uri';
 import $ from '@/core/app';
@@ -37,6 +37,7 @@ import {
     isSupportedXrayEchForceQuery,
 } from '../ech-utils';
 import { normalizeVmessSecurity } from '../vmess-security';
+import { SNELL_V6_MODES } from '../snell';
 
 function splitURIFragment(raw) {
     const [__, content, fragment] = /^(.*?)(?:#(.*?))?$/.exec(raw);
@@ -3763,7 +3764,17 @@ function Loon_WireGuard() {
             ],
         };
 
-        proxy;
+        // Only read top-level options, skipping peers and commas in quoted values.
+        const fields = line.replace(peers, '').match(/(?:[^",]+|"[^"]*")+/g);
+        for (const field of fields) {
+            const option = field.match(
+                /^\s*(interface|allow-other-interface)\s*=\s*(.*)$/i,
+            );
+            if (!option) continue;
+            const [, key, raw] = option;
+            const value = raw.trim().replace(/^"(.*)"$/, '$1');
+            setLoonInterfaceOption(proxy, key.toLowerCase(), value);
+        }
         if (Array.isArray(proxy.dns) && proxy.dns.length > 0) {
             proxy['remote-dns-resolve'] = true;
         }
@@ -3907,13 +3918,21 @@ function Snell() {
     const name = 'Snell Parser';
     const test = (line) => /^[^=,]*=\s*(?:snell|opensnell)\s*,/i.test(line);
     const parse = (line) => {
-        const fields = line.match(/(?:[^",]+|"[^"]*")+/g).slice(3);
+        const fields = line.match(/(?:[^",]+|"(?:\\.|[^"\\])*")+/g).slice(3);
         const loonOption =
             /^(?:(?:udp|obfs-name|ip-mode|server-dns)\s*=|block-quic\s*=\s*(?:true|false)$)/;
         const isLoon =
             fields[0]?.trim().startsWith('"') ||
             fields.some((field) => loonOption.test(field.trim()));
-        return (isLoon ? getLoonParser() : getSurgeParser()).parse(line);
+        const proxy = (isLoon ? getLoonParser() : getSurgeParser()).parse(line);
+        if (proxy.mode && !SNELL_V6_MODES.includes(proxy.mode)) {
+            if (proxy.version === 6) {
+                $.error(`Unsupported Snell v6 mode for proxy ${proxy.name}`);
+                return [];
+            }
+            delete proxy.mode;
+        }
+        return proxy;
     };
     return { name, test, parse };
 }
