@@ -159,7 +159,11 @@ describe('HeySocks 4 custom protocols for sing-box export', function () {
         expect(outbound.password).to.equal(
             'uyWXYYxUnxaUentAvSiJ5w==:MTc1NTQyMjA0M0xsSXhBaA==#BLACKSTONE',
         );
-        expect(outbound.udp_over_tcp).to.equal(true);
+        // Upstream 2.45.0 emits an explicit UoT version (Mihomo default v1).
+        expect(outbound.udp_over_tcp).to.deep.equal({
+            enabled: true,
+            version: 1,
+        });
     });
 
     it('parses un-base64 SIP002 URI with percent-encoded # in password and produces sing-box config', function () {
