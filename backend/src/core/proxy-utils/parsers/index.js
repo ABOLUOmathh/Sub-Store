@@ -3419,6 +3419,7 @@ function Clash_All() {
                 'openvpn',
                 'tailscale',
                 'easytier',
+                'tsubasa',
                 'trusttunnel',
                 'h2-connect',
                 'naive',
